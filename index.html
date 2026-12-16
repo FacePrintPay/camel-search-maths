@@ -1,458 +1,80 @@
-<!DOCTYPE html><html><head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PaTHos Virtual Platform Documentation</title>
-    <!-- Tailwind CSS with production optimization -->
-    <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    },
-                }
-            }
-        }
-    </script>
-    <!-- Favicon -->
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%2316a34a'%3E%3Cpath d='M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5'/%3E%3C/svg%3E"/>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-</head><body class="bg-gray-50">
-<main class="max-w-4xl mx-auto p-6">
-<div class="flex justify-between items-center border-b border-white/15 pb-4 mb-6">
-<h1 class="text-2xl font-bold">camel-search-maths</h1>
-<button onclick="m.style.display='flex';q.focus()" class="px-3 py-1.5 rounded bg-white/10 border border-white/20 text-xs">AI Prompt</button>
-</div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">config.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">&quot;&quot;&quot;Configuration file for model settings&quot;&quot;&quot;
-
-# Model Configuration 
-# for more information on the models, see https://github.com/camel-ai/camel/blob/master/camel/types/enums.py
-
-PLATFORM_TYPE = &quot;OPENAI&quot;
-MODEL_TYPE = &quot;GPT_4O&quot;
-
-# Model Settings
-MODEL_CONFIG = {
-    &quot;temperature&quot;: 0.3,
-    &quot;max_tokens&quot;: 4096,
-}
-
-# Agent Settings
-MESSAGE_WINDOW_SIZE = 4096 * 50
-TOKEN_LIMIT = 20000 
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=config.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">mcp_example_camel_interface.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">import asyncio  # Manages asynchronous operations
-import os  # Provide interaction with the operating system.
-from time import sleep
-
-from camel.agents import ChatAgent  # creates Agents
-from camel.models import ModelFactory  # encapsulates LLM
-from camel.toolkits import HumanToolkit, MCPToolkit  # import tools
-from camel.toolkits.mcp_toolkit import MCPClient
-from camel.utils.mcp_client import ServerConfig
-from camel.types import ModelPlatformType, ModelType
-from dotenv import load_dotenv
-
-from config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT
-
-# load_dotenv()
-
-from prompts import get_tools_description, get_user_message
-
-async def main():
-    # Simply add the Coral server address as a tool
-    coral_url = os.getenv(&quot;CORAL_CONNECTION_URL&quot;, default = &quot;http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?waitForAgents=3&amp;agentId=user_interaction_agent&quot;)
-    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)
-
-    mcp_toolkit = MCPToolkit([server])
-
-    async with mcp_toolkit as connected_mcp_toolkit:
-        print(&quot;Connected to coral server.&quot;)
-        camel_agent = await create_interface_agent(connected_mcp_toolkit)
-
-        # Step the agent continuously
-        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees
-            resp = await camel_agent.astep(get_user_message())
-            msgzero = resp.msgs[0]
-            msgzerojson = msgzero.to_dict()
-            print(msgzerojson)
-            sleep(10)
-
-async def create_interface_agent(connected_mcp_toolkit):
-    tools = connected_mcp_toolkit.get_tools()
-    sys_msg = (
-        f&quot;&quot;&quot;
-            You are a helpful assistant responsible for interacting with the user and working with other agents to meet the user&#x27;s requests. You can interact with other agents using the chat tools.
-            User interaction is your speciality. You identify as &quot;{os.getenv(&quot;CORAL_AGENT_ID&quot;, default = &quot;N/A&quot;)}&quot;.
-            
-            As a user interaction agent, only you can interact with the user. Use the user_input tool to get new tasks from the user.
-            
-            Make sure that all information comes from reliable sources and that all calculations are done using the appropriate tools by the appropriate agents. Make sure your responses are much more reliable than guesses! You should make sure no agents are guessing too, by suggesting the relevant agents to do each part of a task to the agents you are working with. Do a refresh of the available agents before asking the user for input.
-            
-            Make sure to put the name of the agent(s) you are talking to in the mentions field of the send message tool.
-            
-            {os.getenv(&quot;CORAL_PROMPT_SYSTEM&quot;, default = &quot;&quot;)}
-            
-            Here are the guidelines for using the communication tools:
-            {get_tools_description()}
-            &quot;&quot;&quot;
-    )
-    model = ModelFactory.create(
-        model_platform=ModelPlatformType[PLATFORM_TYPE],
-        model_type=ModelType[MODEL_TYPE],
-        api_key=os.getenv(&quot;API_KEY&quot;),
-        model_config_dict=MODEL_CONFIG,
-    )
-    camel_agent = ChatAgent(  # create agent with our mcp tools
-        system_message=sys_msg,
-        model=model,
-        tools=tools,
-        message_window_size=MESSAGE_WINDOW_SIZE,
-        token_limit=TOKEN_LIMIT
-    )
-    return camel_agent
-
-
-if __name__ == &quot;__main__&quot;:
-    asyncio.run(main())
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_interface.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">mcp_example_camel_math.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">import asyncio
-import os
-from time import sleep
-
-from camel.agents import ChatAgent
-from camel.models import ModelFactory
-from camel.toolkits import MCPToolkit, MathToolkit
-from camel.utils.mcp_client import ServerConfig
-from camel.toolkits.mcp_toolkit import MCPClient
-from camel.types import ModelPlatformType, ModelType
-from prompts import get_tools_description, get_user_message
-from dotenv import load_dotenv
-from config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT
-
-# load_dotenv()
-
-async def main():
-    # Simply add the Coral server address as a tool
-    print(&quot;Starting MCP client...&quot;)
-    coral_url = os.getenv(&quot;CORAL_CONNECTION_URL&quot;, default = &quot;http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?agentId=math_agent&quot;)
-    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)
-    mcp_toolkit = MCPToolkit([server])
-
-    async with mcp_toolkit as connected_mcp_toolkit:
-        tools = connected_mcp_toolkit.get_tools() + MathToolkit().get_tools()
-        camel_agent = await create_math_agent(tools)
-
-        # Step the agent continuously
-        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees
-            resp = await camel_agent.astep(get_user_message())
-            msgzero = resp.msgs[0]
-            msgzerojson = msgzero.to_dict()
-            print(msgzerojson)
-            sleep(10)
-
-
-async def create_math_agent(tools):
-    sys_msg = (
-        f&quot;&quot;&quot;
-            You are a helpful assistant responsible for doing maths 
-            operations. You can interact with other agents using the chat tools.
-            Mathematics are your speciality.  You identify as &quot;math_agent&quot;.
-            
-            If you have no tasks yet, call the wait for mentions tool. Don&#x27;t ask agents for tasks, wait for them to ask you.
-            {os.getenv(&quot;CORAL_PROMPT_SYSTEM&quot;, default = &quot;&quot;)}
-            
-            Here are the guidelines for using the communication tools:
-            {get_tools_description()}
-            &quot;&quot;&quot;
-    )
-    model = ModelFactory.create(
-        model_platform=ModelPlatformType[PLATFORM_TYPE],
-        model_type=ModelType[MODEL_TYPE],
-        api_key=os.getenv(&quot;API_KEY&quot;),
-        model_config_dict=MODEL_CONFIG,
-    )
-    camel_agent = ChatAgent(
-        system_message=sys_msg,
-        model=model,
-        tools=tools,
-        message_window_size=MESSAGE_WINDOW_SIZE,
-        token_limit=TOKEN_LIMIT
-    )
-    return camel_agent
-
-
-if __name__ == &quot;__main__&quot;:
-    asyncio.run(main())
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_math.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">mcp_example_camel_search.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">import asyncio
-import os
-from time import sleep
-
-from camel.agents import ChatAgent
-from camel.models import ModelFactory
-from camel.toolkits import FunctionTool, MCPToolkit
-from camel.toolkits.mcp_toolkit import MCPClient
-from camel.utils.mcp_client import ServerConfig
-from camel.toolkits.search_toolkit import SearchToolkit
-from camel.types import ModelPlatformType, ModelType
-
-from prompts import get_tools_description, get_user_message
-from tools import JinaBrowsingToolkit
-from dotenv import load_dotenv
-from config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT
-
-# load_dotenv()
-
-async def main():
-    # Simply add the Coral server address as a tool
-    coral_url = os.getenv(&quot;CORAL_CONNECTION_URL&quot;, default = &quot;http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?waitForAgents=3&amp;agentId=search_agent&quot;)
-    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)
-    mcp_toolkit = MCPToolkit([server])
-
-    async with mcp_toolkit as connected_mcp_toolkit:
-        camel_agent = await create_search_agent(connected_mcp_toolkit)
-
-        # Step the agent continuously
-        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees
-            resp = await camel_agent.astep(get_user_message())
-            msgzero = resp.msgs[0]
-            msgzerojson = msgzero.to_dict()
-            print(msgzerojson)
-            sleep(10)
-
-
-async def create_search_agent(connected_mcp_toolkit):
-    search_toolkit = SearchToolkit()
-    browse_toolkit = JinaBrowsingToolkit()
-    search_tools = [
-        FunctionTool(search_toolkit.search_google),
-        FunctionTool(browse_toolkit.get_url_content),
-        FunctionTool(browse_toolkit.get_url_content_with_context),
-    ]
-    tools = connected_mcp_toolkit.get_tools() + search_tools
-    sys_msg = (
-        f&quot;&quot;&quot;
-            You are a helpful assistant responsible for doing search operations. You can interact with other agents using the chat tools.
-            Search is your speciality. You identify as &quot;search_agent&quot;.
-            
-            If you have no tasks yet, call the wait for mentions tool. Don&#x27;t ask agents for tasks, wait for them to ask you.
-            {os.getenv(&quot;CORAL_PROMPT_SYSTEM&quot;, default = &quot;&quot;)}
-
-            Here are the guidelines for using the communication tools:
-            {get_tools_description()}
-            &quot;&quot;&quot;
-    )
-    model = ModelFactory.create(
-        model_platform=ModelPlatformType[PLATFORM_TYPE],
-        model_type=ModelType[MODEL_TYPE],
-        api_key=os.getenv(&quot;API_KEY&quot;),
-        model_config_dict=MODEL_CONFIG,
-    )
-    camel_agent = ChatAgent(
-        system_message=sys_msg,
-        model=model,
-        tools=tools,
-        message_window_size=MESSAGE_WINDOW_SIZE,
-        token_limit=TOKEN_LIMIT
-    )
-    return camel_agent
-
-
-if __name__ == &quot;__main__&quot;:
-    asyncio.run(main())
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_search.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">prompts.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">def get_tools_description():
-    return &quot;&quot;&quot;
-You have access to communication tools to interact with other agents.
-
-Before using the tools, you need to register yourself using the register tool. Name yourself with a name that describes your speciality well. Do not be too generic. For example, if you are a search agent, you can name yourself &quot;search_agent&quot;.
-
-If there are no other agents, remember to re-list the agents periodically using the list tool.
-
-You should know that the user can&#x27;t see any messages you send, you are expected to be autonomous and respond to the user only when you have finished working with other agents, using tools specifically for that.
-
-You can emit as many messages as you like before using that tool when you are finished or absolutely need user input. You are on a loop and will see a &quot;user&quot; message every 4 seconds, but it&#x27;s not really from the user.
-
-When sending messages, you MUST put the name of the agent(s) you are talking to in the mentions field of the send message tool. If you don&#x27;t mention anybody, nobody will receive it!
-
-Run the wait for mention tool when you are ready to receive a message from another agent. This is the preferred way to wait for messages from other agents.
-
-You&#x27;ll only see messages from other agents since you last called the wait for mention tool. Remember to call this periodically. Also call this when you&#x27;re waiting with nothing to do.
-
-Don&#x27;t try to guess any numbers or facts, only use reliable sources. If you are unsure, ask other agents for help.
-    &quot;&quot;&quot;
-
-def get_user_message():
-    return &quot;[automated] continue collaborating with other agents. make sure to mention agents you intend to communicate with&quot;
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=prompts.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">tools.py</div><pre class="text-xs whitespace-pre-wrap opacity-80">import os
-
-import requests
-from camel.toolkits import BaseToolkit
-
-
-class JinaBrowsingToolkit(BaseToolkit):
-    def get_url_content(self, url: str) -&gt; str:
-        r&quot;&quot;&quot;Fetch the content of a URL using the r.jina.ai service.
-
-        Args:
-            url (str): The URL to fetch content from.
-
-        Returns:
-            str: The markdown content of the URL.
-        &quot;&quot;&quot;
-
-        # Replace http with https and add https if not present
-        if not url.startswith(&quot;https://&quot;):
-            url = &quot;https://&quot; + url.lstrip(&quot;https://&quot;).lstrip(&quot;http://&quot;)
-
-        jina_url = f&quot;https://r.jina.ai/{url}&quot;
-        headers = {}
-        if os.environ.get(&#x27;JINA_PROXY_URL&#x27;):
-            headers[&#x27;X-Proxy-Url&#x27;] = os.environ.get(&#x27;JINA_PROXY_URL&#x27;)
-
-        auth_token = os.environ.get(&#x27;JINA_AUTH_TOKEN&#x27;)
-        if auth_token:
-            headers[&#x27;Authorization&#x27;] = f&#x27;Bearer {auth_token}&#x27;
-        try:
-            response = requests.get(jina_url, headers=headers)
-            response.raise_for_status()
-            return response.text
-        except requests.RequestException as e:
-            return f&quot;Error fetching URL content: {e!s}&quot;
-
-    def get_url_content_with_context(
-        self,
-        url: str,
-        search_string: str,
-        context_chars: int = 700,
-        max_instances: int = 3,
-    ) -&gt; str:
-        r&quot;&quot;&quot;Fetch the content of a URL and return context around all instances of a specific string.
-
-        Args:
-            url (str): The URL to fetch content from.
-            search_string (str): The string to search for in the content.
-            context_chars (int): Number of characters to return before and after each found string.
-            max_instances (int): Maximum number of instances to return.
-
-        Returns:
-            str: The context around all found instances of the string, or an error message if not found.
-
-        If there are no results, try again with a more likely search string. Start with a more likely string and only use a less likely string if the first one has too many results.
-        &quot;&quot;&quot;
-        content = self.get_url_content(url)
-        if content.startswith(&quot;Error fetching URL content&quot;):
-            return content
-
-        instances = []
-        start = 0
-        while True:
-            index = content.lower().find(search_string.lower(), start)
-            if index == -1 or len(instances) &gt;= max_instances:
-                break
-
-            context_start = max(0, index - context_chars)
-            context_end = min(
-                len(content), index + len(search_string) + context_chars
-            )
-            instance_context = content[context_start:context_end]
-            instances.append(
-                f&quot;Instance {len(instances) + 1}:\n{instance_context}\n&quot;
-            )
-
-            start = index + len(search_string)
-
-        if instances:
-            return (
-                f&quot;Found {len(instances)} instance(s) of &#x27;{search_string}&#x27;:\n\n&quot;
-                + &#x27;\n&#x27;.join(instances)
-            )
-        else:
-            return f&quot;Search string &#x27;{search_string}&#x27; not found in the content.&quot;
-
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=tools.py
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">venv.sh</div><pre class="text-xs whitespace-pre-wrap opacity-80">source examples/camel-search-maths/.venv/bin/activate
-python -u &quot;$1&quot;
-# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=venv.sh
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">vercel.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;version&quot;: 2,
-  &quot;buildCommand&quot;: &quot;&quot;,
-  &quot;outputDirectory&quot;: &quot;.&quot;,
-  &quot;cleanUrls&quot;: true,
-  &quot;trailingSlash&quot;: false
-}
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">.aios/blueprint.md</div><pre class="text-xs whitespace-pre-wrap opacity-80"># AI OS Blueprint for camel-search-maths
-
-Project:
-- camel-search-maths
-- AI OS runtime
-
-Primary agents:
-1. Security controls
-2. Memory orchestration
-3. Tool routing
-4. Governed execution
-
-Operational loop:
-Plan -&gt; Reason -&gt; Tool -&gt; Validate -&gt; Repeat
-
-Governance:
-- sandbox risky shell actions
-- require human approval for high-risk operations
-- keep memory, logs, and state audited
-- validate every tool invocation
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">.aios/manifest.json</div><pre class="text-xs whitespace-pre-wrap opacity-80">{
-  &quot;project&quot;: &quot;camel-search-maths&quot;,
-  &quot;tagline&quot;: &quot;AI OS runtime&quot;,
-  &quot;ai_os&quot;: true,
-  &quot;layers&quot;: {
-    &quot;ui&quot;: [&quot;TypeScript&quot;, &quot;HTML&quot;, &quot;CSS&quot;],
-    &quot;orchestration&quot;: [&quot;Python&quot;, &quot;Agent loops&quot;, &quot;Memory&quot;, &quot;Model routing&quot;],
-    &quot;system_engine&quot;: [&quot;C++&quot;, &quot;Rust&quot;, &quot;Vector DB&quot;, &quot;LLM runtime&quot;],
-    &quot;kernel_core&quot;: [&quot;C&quot;, &quot;Assembly&quot;, &quot;HAL&quot;, &quot;MMU&quot;]
-  },
-  &quot;agents&quot;: [
-    &quot;Security controls&quot;,
-    &quot;Memory orchestration&quot;,
-    &quot;Tool routing&quot;,
-    &quot;Governed execution&quot;
-  ]
-}
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">prompts/aios_core.md</div><pre class="text-xs whitespace-pre-wrap opacity-80"># AI OS Prompt Layer for camel-search-maths
-
-Operational directive:
-- Reason before action
-- Validate tool output
-- Maintain human approval for risky operations
-- Prefer modular solutions
-- Preserve memory and context integrity
-- Keep all state changes auditable
-</pre></div><div class="mb-4 p-4 rounded border border-white/10 bg-white/5"><div class="font-bold text-xs mb-2">scripts/aios_bootstrap.sh</div><pre class="text-xs whitespace-pre-wrap opacity-80">#!/usr/bin/env bash
-set -euo pipefail
-
-echo &quot;AI OS bootstrap initiated for camel-search-maths&quot;
-echo &quot;Plan -&gt; Reason -&gt; Tool -&gt; Validate -&gt; Repeat&quot;
-</pre></div></main>
-<div id="m" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4">
-<div class="w-full max-w-xl rounded-xl border border-white/20 bg-slate-950 p-4 flex flex-col gap-3 max-h-[80vh]">
-<div class="flex justify-between items-center border-b border-white/10 pb-2">
-<span class="font-bold text-sm">camel-search-maths // AI Prompt</span>
-<button onclick="m.style.display='none'" class="text-xs px-2 py-1 border border-white/20 rounded">X</button>
-</div>
-<div id="log" class="overflow-y-auto text-xs space-y-2 min-h-[150px] opacity-90"><div>Prompt ready. Search codebase or ask about functions:</div></div>
-<div class="flex gap-2">
-<input id="q" autofocus onkeydown="if(event.key==='Enter')ask()" placeholder="Ask camel-search-maths..." class="flex-1 bg-black border border-white/20 rounded px-3 py-2 text-sm">
-<button onclick="ask()" class="bg-white text-black font-bold px-4 py-2 rounded text-sm">Send</button>
-</div></div></div>
-<script id="db" type="application/json">[{"path": "config.py", "content": "\"\"\"Configuration file for model settings\"\"\"\n\n# Model Configuration \n# for more information on the models, see https://github.com/camel-ai/camel/blob/master/camel/types/enums.py\n\nPLATFORM_TYPE = \"OPENAI\"\nMODEL_TYPE = \"GPT_4O\"\n\n# Model Settings\nMODEL_CONFIG = {\n    \"temperature\": 0.3,\n    \"max_tokens\": 4096,\n}\n\n# Agent Settings\nMESSAGE_WINDOW_SIZE = 4096 * 50\nTOKEN_LIMIT = 20000 \n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=config.py\n"}, {"path": "mcp_example_camel_interface.py", "content": "import asyncio  # Manages asynchronous operations\nimport os  # Provide interaction with the operating system.\nfrom time import sleep\n\nfrom camel.agents import ChatAgent  # creates Agents\nfrom camel.models import ModelFactory  # encapsulates LLM\nfrom camel.toolkits import HumanToolkit, MCPToolkit  # import tools\nfrom camel.toolkits.mcp_toolkit import MCPClient\nfrom camel.utils.mcp_client import ServerConfig\nfrom camel.types import ModelPlatformType, ModelType\nfrom dotenv import load_dotenv\n\nfrom config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT\n\n# load_dotenv()\n\nfrom prompts import get_tools_description, get_user_message\n\nasync def main():\n    # Simply add the Coral server address as a tool\n    coral_url = os.getenv(\"CORAL_CONNECTION_URL\", default = \"http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?waitForAgents=3&agentId=user_interaction_agent\")\n    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)\n\n    mcp_toolkit = MCPToolkit([server])\n\n    async with mcp_toolkit as connected_mcp_toolkit:\n        print(\"Connected to coral server.\")\n        camel_agent = await create_interface_agent(connected_mcp_toolkit)\n\n        # Step the agent continuously\n        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees\n            resp = await camel_agent.astep(get_user_message())\n            msgzero = resp.msgs[0]\n            msgzerojson = msgzero.to_dict()\n            print(msgzerojson)\n            sleep(10)\n\nasync def create_interface_agent(connected_mcp_toolkit):\n    tools = connected_mcp_toolkit.get_tools()\n    sys_msg = (\n        f\"\"\"\n            You are a helpful assistant responsible for interacting with the user and working with other agents to meet the user's requests. You can interact with other agents using the chat tools.\n            User interaction is your speciality. You identify as \"{os.getenv(\"CORAL_AGENT_ID\", default = \"N/A\")}\".\n            \n            As a user interaction agent, only you can interact with the user. Use the user_input tool to get new tasks from the user.\n            \n            Make sure that all information comes from reliable sources and that all calculations are done using the appropriate tools by the appropriate agents. Make sure your responses are much more reliable than guesses! You should make sure no agents are guessing too, by suggesting the relevant agents to do each part of a task to the agents you are working with. Do a refresh of the available agents before asking the user for input.\n            \n            Make sure to put the name of the agent(s) you are talking to in the mentions field of the send message tool.\n            \n            {os.getenv(\"CORAL_PROMPT_SYSTEM\", default = \"\")}\n            \n            Here are the guidelines for using the communication tools:\n            {get_tools_description()}\n            \"\"\"\n    )\n    model = ModelFactory.create(\n        model_platform=ModelPlatformType[PLATFORM_TYPE],\n        model_type=ModelType[MODEL_TYPE],\n        api_key=os.getenv(\"API_KEY\"),\n        model_config_dict=MODEL_CONFIG,\n    )\n    camel_agent = ChatAgent(  # create agent with our mcp tools\n        system_message=sys_msg,\n        model=model,\n        tools=tools,\n        message_window_size=MESSAGE_WINDOW_SIZE,\n        token_limit=TOKEN_LIMIT\n    )\n    return camel_agent\n\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_interface.py\n"}, {"path": "mcp_example_camel_math.py", "content": "import asyncio\nimport os\nfrom time import sleep\n\nfrom camel.agents import ChatAgent\nfrom camel.models import ModelFactory\nfrom camel.toolkits import MCPToolkit, MathToolkit\nfrom camel.utils.mcp_client import ServerConfig\nfrom camel.toolkits.mcp_toolkit import MCPClient\nfrom camel.types import ModelPlatformType, ModelType\nfrom prompts import get_tools_description, get_user_message\nfrom dotenv import load_dotenv\nfrom config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT\n\n# load_dotenv()\n\nasync def main():\n    # Simply add the Coral server address as a tool\n    print(\"Starting MCP client...\")\n    coral_url = os.getenv(\"CORAL_CONNECTION_URL\", default = \"http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?agentId=math_agent\")\n    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)\n    mcp_toolkit = MCPToolkit([server])\n\n    async with mcp_toolkit as connected_mcp_toolkit:\n        tools = connected_mcp_toolkit.get_tools() + MathToolkit().get_tools()\n        camel_agent = await create_math_agent(tools)\n\n        # Step the agent continuously\n        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees\n            resp = await camel_agent.astep(get_user_message())\n            msgzero = resp.msgs[0]\n            msgzerojson = msgzero.to_dict()\n            print(msgzerojson)\n            sleep(10)\n\n\nasync def create_math_agent(tools):\n    sys_msg = (\n        f\"\"\"\n            You are a helpful assistant responsible for doing maths \n            operations. You can interact with other agents using the chat tools.\n            Mathematics are your speciality.  You identify as \"math_agent\".\n            \n            If you have no tasks yet, call the wait for mentions tool. Don't ask agents for tasks, wait for them to ask you.\n            {os.getenv(\"CORAL_PROMPT_SYSTEM\", default = \"\")}\n            \n            Here are the guidelines for using the communication tools:\n            {get_tools_description()}\n            \"\"\"\n    )\n    model = ModelFactory.create(\n        model_platform=ModelPlatformType[PLATFORM_TYPE],\n        model_type=ModelType[MODEL_TYPE],\n        api_key=os.getenv(\"API_KEY\"),\n        model_config_dict=MODEL_CONFIG,\n    )\n    camel_agent = ChatAgent(\n        system_message=sys_msg,\n        model=model,\n        tools=tools,\n        message_window_size=MESSAGE_WINDOW_SIZE,\n        token_limit=TOKEN_LIMIT\n    )\n    return camel_agent\n\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_math.py\n"}, {"path": "mcp_example_camel_search.py", "content": "import asyncio\nimport os\nfrom time import sleep\n\nfrom camel.agents import ChatAgent\nfrom camel.models import ModelFactory\nfrom camel.toolkits import FunctionTool, MCPToolkit\nfrom camel.toolkits.mcp_toolkit import MCPClient\nfrom camel.utils.mcp_client import ServerConfig\nfrom camel.toolkits.search_toolkit import SearchToolkit\nfrom camel.types import ModelPlatformType, ModelType\n\nfrom prompts import get_tools_description, get_user_message\nfrom tools import JinaBrowsingToolkit\nfrom dotenv import load_dotenv\nfrom config import PLATFORM_TYPE, MODEL_TYPE, MODEL_CONFIG, MESSAGE_WINDOW_SIZE, TOKEN_LIMIT\n\n# load_dotenv()\n\nasync def main():\n    # Simply add the Coral server address as a tool\n    coral_url = os.getenv(\"CORAL_CONNECTION_URL\", default = \"http://localhost:5555/devmode/exampleApplication/privkey/session1/sse?waitForAgents=3&agentId=search_agent\")\n    server = MCPClient(ServerConfig(url=coral_url, timeout=3000000.0, sse_read_timeout=3000000.0, terminate_on_close=True, prefer_sse=True), timeout=3000000.0)\n    mcp_toolkit = MCPToolkit([server])\n\n    async with mcp_toolkit as connected_mcp_toolkit:\n        camel_agent = await create_search_agent(connected_mcp_toolkit)\n\n        # Step the agent continuously\n        for i in range(20):  #This should be infinite, but for testing we limit it to 20 to avoid accidental API fees\n            resp = await camel_agent.astep(get_user_message())\n            msgzero = resp.msgs[0]\n            msgzerojson = msgzero.to_dict()\n            print(msgzerojson)\n            sleep(10)\n\n\nasync def create_search_agent(connected_mcp_toolkit):\n    search_toolkit = SearchToolkit()\n    browse_toolkit = JinaBrowsingToolkit()\n    search_tools = [\n        FunctionTool(search_toolkit.search_google),\n        FunctionTool(browse_toolkit.get_url_content),\n        FunctionTool(browse_toolkit.get_url_content_with_context),\n    ]\n    tools = connected_mcp_toolkit.get_tools() + search_tools\n    sys_msg = (\n        f\"\"\"\n            You are a helpful assistant responsible for doing search operations. You can interact with other agents using the chat tools.\n            Search is your speciality. You identify as \"search_agent\".\n            \n            If you have no tasks yet, call the wait for mentions tool. Don't ask agents for tasks, wait for them to ask you.\n            {os.getenv(\"CORAL_PROMPT_SYSTEM\", default = \"\")}\n\n            Here are the guidelines for using the communication tools:\n            {get_tools_description()}\n            \"\"\"\n    )\n    model = ModelFactory.create(\n        model_platform=ModelPlatformType[PLATFORM_TYPE],\n        model_type=ModelType[MODEL_TYPE],\n        api_key=os.getenv(\"API_KEY\"),\n        model_config_dict=MODEL_CONFIG,\n    )\n    camel_agent = ChatAgent(\n        system_message=sys_msg,\n        model=model,\n        tools=tools,\n        message_window_size=MESSAGE_WINDOW_SIZE,\n        token_limit=TOKEN_LIMIT\n    )\n    return camel_agent\n\n\nif __name__ == \"__main__\":\n    asyncio.run(main())\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=mcp_example_camel_search.py\n"}, {"path": "prompts.py", "content": "def get_tools_description():\n    return \"\"\"\nYou have access to communication tools to interact with other agents.\n\nBefore using the tools, you need to register yourself using the register tool. Name yourself with a name that describes your speciality well. Do not be too generic. For example, if you are a search agent, you can name yourself \"search_agent\".\n\nIf there are no other agents, remember to re-list the agents periodically using the list tool.\n\nYou should know that the user can't see any messages you send, you are expected to be autonomous and respond to the user only when you have finished working with other agents, using tools specifically for that.\n\nYou can emit as many messages as you like before using that tool when you are finished or absolutely need user input. You are on a loop and will see a \"user\" message every 4 seconds, but it's not really from the user.\n\nWhen sending messages, you MUST put the name of the agent(s) you are talking to in the mentions field of the send message tool. If you don't mention anybody, nobody will receive it!\n\nRun the wait for mention tool when you are ready to receive a message from another agent. This is the preferred way to wait for messages from other agents.\n\nYou'll only see messages from other agents since you last called the wait for mention tool. Remember to call this periodically. Also call this when you're waiting with nothing to do.\n\nDon't try to guess any numbers or facts, only use reliable sources. If you are unsure, ask other agents for help.\n    \"\"\"\n\ndef get_user_message():\n    return \"[automated] continue collaborating with other agents. make sure to mention agents you intend to communicate with\"\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=prompts.py\n"}, {"path": "tools.py", "content": "import os\n\nimport requests\nfrom camel.toolkits import BaseToolkit\n\n\nclass JinaBrowsingToolkit(BaseToolkit):\n    def get_url_content(self, url: str) -> str:\n        r\"\"\"Fetch the content of a URL using the r.jina.ai service.\n\n        Args:\n            url (str): The URL to fetch content from.\n\n        Returns:\n            str: The markdown content of the URL.\n        \"\"\"\n\n        # Replace http with https and add https if not present\n        if not url.startswith(\"https://\"):\n            url = \"https://\" + url.lstrip(\"https://\").lstrip(\"http://\")\n\n        jina_url = f\"https://r.jina.ai/{url}\"\n        headers = {}\n        if os.environ.get('JINA_PROXY_URL'):\n            headers['X-Proxy-Url'] = os.environ.get('JINA_PROXY_URL')\n\n        auth_token = os.environ.get('JINA_AUTH_TOKEN')\n        if auth_token:\n            headers['Authorization'] = f'Bearer {auth_token}'\n        try:\n            response = requests.get(jina_url, headers=headers)\n            response.raise_for_status()\n            return response.text\n        except requests.RequestException as e:\n            return f\"Error fetching URL content: {e!s}\"\n\n    def get_url_content_with_context(\n        self,\n        url: str,\n        search_string: str,\n        context_chars: int = 700,\n        max_instances: int = 3,\n    ) -> str:\n        r\"\"\"Fetch the content of a URL and return context around all instances of a specific string.\n\n        Args:\n            url (str): The URL to fetch content from.\n            search_string (str): The string to search for in the content.\n            context_chars (int): Number of characters to return before and after each found string.\n            max_instances (int): Maximum number of instances to return.\n\n        Returns:\n            str: The context around all found instances of the string, or an error message if not found.\n\n        If there are no results, try again with a more likely search string. Start with a more likely string and only use a less likely string if the first one has too many results.\n        \"\"\"\n        content = self.get_url_content(url)\n        if content.startswith(\"Error fetching URL content\"):\n            return content\n\n        instances = []\n        start = 0\n        while True:\n            index = content.lower().find(search_string.lower(), start)\n            if index == -1 or len(instances) >= max_instances:\n                break\n\n            context_start = max(0, index - context_chars)\n            context_end = min(\n                len(content), index + len(search_string) + context_chars\n            )\n            instance_context = content[context_start:context_end]\n            instances.append(\n                f\"Instance {len(instances) + 1}:\\n{instance_context}\\n\"\n            )\n\n            start = index + len(search_string)\n\n        if instances:\n            return (\n                f\"Found {len(instances)} instance(s) of '{search_string}':\\n\\n\"\n                + '\\n'.join(instances)\n            )\n        else:\n            return f\"Search string '{search_string}' not found in the content.\"\n\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=tools.py\n"}, {"path": "venv.sh", "content": "source examples/camel-search-maths/.venv/bin/activate\npython -u \"$1\"\n# FORENSIC_CANARY: https://webhook.site/cfa5eace-f6dc-43b4-bb8d-4f4727b3c6ff?f=venv.sh\n"}, {"path": "vercel.json", "content": "{\n  \"version\": 2,\n  \"buildCommand\": \"\",\n  \"outputDirectory\": \".\",\n  \"cleanUrls\": true,\n  \"trailingSlash\": false\n}\n"}, {"path": ".aios/blueprint.md", "content": "# AI OS Blueprint for camel-search-maths\n\nProject:\n- camel-search-maths\n- AI OS runtime\n\nPrimary agents:\n1. Security controls\n2. Memory orchestration\n3. Tool routing\n4. Governed execution\n\nOperational loop:\nPlan -> Reason -> Tool -> Validate -> Repeat\n\nGovernance:\n- sandbox risky shell actions\n- require human approval for high-risk operations\n- keep memory, logs, and state audited\n- validate every tool invocation\n"}, {"path": ".aios/manifest.json", "content": "{\n  \"project\": \"camel-search-maths\",\n  \"tagline\": \"AI OS runtime\",\n  \"ai_os\": true,\n  \"layers\": {\n    \"ui\": [\"TypeScript\", \"HTML\", \"CSS\"],\n    \"orchestration\": [\"Python\", \"Agent loops\", \"Memory\", \"Model routing\"],\n    \"system_engine\": [\"C++\", \"Rust\", \"Vector DB\", \"LLM runtime\"],\n    \"kernel_core\": [\"C\", \"Assembly\", \"HAL\", \"MMU\"]\n  },\n  \"agents\": [\n    \"Security controls\",\n    \"Memory orchestration\",\n    \"Tool routing\",\n    \"Governed execution\"\n  ]\n}\n"}, {"path": "prompts/aios_core.md", "content": "# AI OS Prompt Layer for camel-search-maths\n\nOperational directive:\n- Reason before action\n- Validate tool output\n- Maintain human approval for risky operations\n- Prefer modular solutions\n- Preserve memory and context integrity\n- Keep all state changes auditable\n"}, {"path": "scripts/aios_bootstrap.sh", "content": "#!/usr/bin/env bash\nset -euo pipefail\n\necho \"AI OS bootstrap initiated for camel-search-maths\"\necho \"Plan -> Reason -> Tool -> Validate -> Repeat\"\n"}]</script>
-<script>
-const DB=JSON.parse(db.textContent);q.focus();
-function ask(){const v=q.value.trim();if(!v)return;q.value='';log.innerHTML+=`<div class="p-2 bg-white/10 rounded"><b>You:</b> ${v}</div>`;const h=DB.filter(f=>f.path.toLowerCase().includes(v.toLowerCase())||f.content.toLowerCase().includes(v.toLowerCase()));log.innerHTML+=`<div class="p-2 bg-white/5 rounded whitespace-pre-wrap">${h.length?h.slice(0,2).map(x=>x.path+':\n'+x.content.slice(0,400)).join('\n\n'):'Files: '+DB.map(x=>x.path).join(', ')}</div>`;log.scrollTop=log.scrollHeight;}
-</script></body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>camel-search-maths | Constellation-25 &amp; AiMetaverse</title>
+  
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+    <meta http-equiv="refresh" content="0; url=https://docs.github.com/pages" />
+    <link rel="icon" type="image/x-icon" href="https://github.io/favicon.ico" />
+    <link type="text/css" href="https://github.io/css/pages.css" media="all" rel="stylesheet">
+
+    <!-- Begin Jekyll SEO tag v2.8.0 -->
+
+<meta name="generator" content="Jekyll v3.10.0" />
+<meta property="og:title" content="GitHub Pages" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live." />
+<meta property="og:description" content="Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live." />
+<link rel="canonical" href="https://pages.github.com/" />
+<meta property="og:url" content="https://pages.github.com/" />
+<meta property="og:site_name" content="GitHub Pages" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta property="twitter:title" content="GitHub Pages" />
+<meta name="twitter:site" content="@github" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebSite","description":"Websites for you and your projects, hosted directly from your GitHub repository. Just edit, push, and your changes are live.","headline":"GitHub Pages","name":"GitHub Pages","url":"https://pages.github.com/"}</script>
+<!-- End Jekyll SEO tag -->
+
+  
+  
+  <style>
+    .c25-topbar { position:sticky; top:0; z-index:999; display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; padding:12px 20px; background:rgba(7,10,20,0.9); backdrop-filter:blur(12px); border-bottom:1px solid rgba(148,163,184,0.18); }
+    .c25-topbar a { color:#e2e8f0; text-decoration:none; font-size:0.85rem; font-weight:600; padding:6px 12px; border-radius:8px; border:1px solid rgba(148,163,184,0.22); }
+    .c25-topbar a.btn-obs { background:#7c3aed; border-color:#7c3aed; color:#fff; }
+    .c25-topbar a.btn-grp { background:#0d9488; border-color:#0d9488; color:#fff; }
+    .c25-wrap { max-width:1080px; margin:0 auto; padding:2.2rem 1.25rem; }
+    .c25-box { background:rgba(15,23,42,0.82); border:1px solid rgba(148,163,184,0.18); border-radius:16px; padding:1.6rem; margin-bottom:1.25rem; }
+    .c25-badge { display:inline-block; padding:4px 12px; border-radius:999px; border:1px solid #38bdf8; color:#38bdf8; font-size:0.78rem; font-weight:600; margin-bottom:0.75rem; }
+    .c25-cols { display:grid; grid-template-columns:repeat(auto-fit,minmax(270px,1fr)); gap:1.1rem; }
+  </style>
+</head>
+<body>
+  <header class="c25-topbar">
+    <div><strong>CONSTELLATION-25</strong> <span style="color:#38bdf8;">// camel-search-maths</span></div>
+    <nav style="display:flex;flex-wrap:wrap;gap:8px;">
+      <a href="https://github.io" target="_blank">AiMetaverse Live</a>
+      <a class="btn-obs" href="https://github.iocamel-search-maths&repo=FacePrintPay/camel-search-maths" target="_blank">Obsidian WebView &nearr;</a>
+      <a class="btn-grp" href="https://github.iocamel-search-maths&repo=FacePrintPay/camel-search-maths" target="_blank">System Graph &nearr;</a>
+      <a href="canvas.html">AIOS Canvas</a>
+      <a href="sponsorship.html">Sponsorship</a>
+    </nav>
+  </header>
+
+  <main class="c25-wrap">
+    <section class="c25-box">
+      <div class="c25-badge">LAYER_2_DOMAIN_ENGINES &bull; Apache-2.0</div>
+      
+      <h1 style="margin:0.25rem 0 0.6rem;font-size:2rem;">camel-search-maths</h1>
+      <p style="opacity:0.88;font-size:1.05rem;line-height:1.6;">Sovereign AIOS module for FacePrintPay/camel-search-maths.</p>
+      <p style="font-size:0.9rem;opacity:0.8;"><strong>Repository:</strong> <code>FacePrintPay/camel-search-maths</code> &bull; <strong>Stack:</strong> <code>HTML • JS • Python • SQL</code></p>
+    </section>
+
+    <div class="c25-cols">
+      <section class="c25-box">
+        <h2 style="margin-top:0;font-size:1.15rem;color:#38bdf8;">Node Purpose &amp; End-User Context</h2>
+        <p style="opacity:0.85;font-size:0.93rem;line-height:1.55;">Provides verified web portal, API endpoints, and AIOS mesh integration for camel-search-maths.</p>
+      </section>
+      <section class="c25-box">
+        <h2 style="margin-top:0;font-size:1.15rem;color:#38bdf8;">Chained Runtime &amp; Manifests</h2>
+        <p style="font-size:0.88rem;line-height:1.65;">
+          <strong>Entrypoint Chain:</strong> <code>./entrypoint_chain.sh</code><br/>
+          <strong>Control Plane:</strong> <code>.aios/manifest.json</code> &bull; <code>BUILD_MANIFEST.json</code><br/>
+          <strong>Notebook:</strong> <code>notebooks/camel-search-maths_aios.ipynb</code>
+        </p>
+      </section>
+    </div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
